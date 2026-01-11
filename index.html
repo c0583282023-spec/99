@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Pulse - מרוץ הכפולות</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;900&family=Noto+Sans+Hebrew:wght@300;700;900&display=swap" rel="stylesheet">
+    <!-- React & Babel -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        body {
+            background-color: #020617;
+            font-family: 'Noto Sans Hebrew', 'Orbitron', sans-serif;
+            color: white;
+            margin: 0;
+            overflow-x: hidden;
+            min-height: 100vh;
+        }
+        .grid-bg {
+            position: fixed;
+            inset: 0;
+            background-image: 
+                linear-gradient(rgba(34, 211, 238, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(34, 211, 238, 0.05) 1px, transparent 1px);
+            background-size: 50px 50px;
+            perspective: 1000px;
+            transform: rotateX(60deg) translateY(-20%) scale(2);
+            transform-origin: top;
+            z-index: -5;
+            opacity: 0.3;
+            animation: grid-move 20s linear infinite;
+        }
+        @keyframes grid-move {
+            0% { background-position: 0 0; }
+            100% { background-position: 0 500px; }
+        }
+        .glass {
+            background: rgba(255, 255, 255, 0.03);
+            backdrop-filter: blur(15px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .neon-text {
+            text-shadow: 0 0 10px rgba(34, 211, 238, 0.5), 0 0 20px rgba(34, 211, 238, 0.3);
+        }
+        .dir-rtl { direction: rtl; }
+        button:active { transform: scale(0.95); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // ==========================================
+        // חן, כאן את מדביקה את הקוד שקיבלת מ-Firebase!
+        // זה נראה בערך ככה: { apiKey: "...", authDomain: "...", ... }
+        // אם תשאירי את זה ריק, האתר יעבוד רק במצב "אימון אישי".
+        // ==========================================
+        const MY_FIREBASE_CONFIG =  { apiKey: "AIzaSyBJsYiprL_TNGLY7U_No4p1aTbWcYGp9t0",
+  authDomain: "amthgame-a19df.firebaseapp.com",
+  projectId: "amthgame-a19df",
+  storageBucket: "amthgame-a19df.firebasestorage.app",
+  messagingSenderId: "1001824820362",
+  appId: "1:1001824820362:web:77c170e2dc2f21d87ce173",
+  measurementId: "G-Z2X6X42T72"; }
+
+        const TABLES_LIST = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        const DIFFICULTIES = {
+            easy: { label: 'קל', tables: [2, 3, 4, 5], time: 90, color: 'text-green-400', border: 'border-green-500/30' },
+            medium: { label: 'בינוני', tables: [2, 3, 4, 5, 6, 7, 8, 9, 10], time: 60, color: 'text-yellow-400', border: 'border-yellow-500/30' },
+            hard: { label: 'קשה', tables: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], time: 45, color: 'text-red-400', border: 'border-red-500/30' },
+            custom: { label: 'מותאם', tables: [], time: 60, color: 'text-cyan-400', border: 'border-cyan-500/30' }
+        };
+
+        const App = () => {
+            const [fb, setFb] = useState(null);
+            const [user, setUser] = useState(null);
+            const [loading, setLoading] = useState(true);
+            const [isOffline, setIsOffline] = useState(false);
+            
+            const [role, setRole] = useState('student');
+            const [screen, setScreen] = useState('welcome');
+            const [playerName, setPlayerName] = useState('');
+            const [difficulty, setDifficulty] = useState('medium');
+            const [selectedTables, setSelectedTables] = useState([2, 3, 4, 5]);
+            
+            const [currentProblem, setCurrentProblem] = useState(null);
+            const [options, setOptions] = useState([]);
+            const [score, setScore] = useState(0);
+            const [streak, setStreak] = useState(0);
+            const [timeLeft, setTimeLeft] = useState(60);
+            const [isGameOver, setIsGameOver] = useState(false);
+            const [feedback, setFeedback] = useState(null);
+            
+            const [roomId, setRoomId] = useState('');
+            const [roomData, setRoomData] = useState(null);
+            const [gameMode, setGameMode] = useState('solo');
+
+            useEffect(() => {
+                const init = async () => {
+                    try {
+                        const { initializeApp } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js');
+                        const { getAuth, signInAnonymously, onAuthStateChanged } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js');
+                        const { getFirestore, doc, setDoc, onSnapshot, updateDoc, collection, addDoc, getDoc } = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
+
+                        let config = MY_FIREBASE_CONFIG;
+                        
+                        // If no custom config, check if environment provided one (for preview mode)
+                        if (!config && typeof __firebase_config !== 'undefined') {
+                            config = JSON.parse(__firebase_config);
+                        }
+
+                        if (!config) {
+                            setIsOffline(true);
+                            setLoading(false);
+                            return;
+                        }
+
+                        const app = initializeApp(config);
+                        const auth = getAuth(app);
+                        const db = getFirestore(app);
+                        const appId = typeof __app_id !== 'undefined' ? __app_id : 'neon-pulse-site';
+
+                        setFb({ auth, db, appId, api: { doc, setDoc, onSnapshot, updateDoc, collection, addDoc, getDoc } });
+                        await signInAnonymously(auth);
+                        onAuthStateChanged(auth, (u) => { setUser(u); setLoading(false); });
+
+                    } catch (e) {
+                        console.error(e);
+                        setIsOffline(true);
+                        setLoading(false);
+                    }
+                };
+                init();
+            }, []);
+
+            // Multiplayer Sync
+            useEffect(() => {
+                if (!fb || !user || !roomId || isOffline) return;
+                const unsub = fb.api.onSnapshot(fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'rooms', roomId), (snap) => {
+                    if (snap.exists()) {
+                        const data = snap.data();
+                        setRoomData(data);
+                        if (data.status === 'playing' && screen === 'lobby') {
+                            setGameMode('battle');
+                            startGame(data.tables, data.time);
+                        }
+                    }
+                });
+                return () => unsub();
+            }, [fb, user, roomId, screen, isOffline]);
+
+            const generateProblem = (tables = selectedTables) => {
+                const active = tables.length > 0 ? tables : [2, 3, 4, 5];
+                const t1 = active[Math.floor(Math.random() * active.length)];
+                const t2 = Math.floor(Math.random() * 11) + 2;
+                const ans = t1 * t2;
+                let opts = new Set([ans]);
+                while (opts.size < 4) {
+                    const w = (t1 + (Math.random() > 0.5 ? 1 : -1)) * (t2 + Math.floor(Math.random() * 3) - 1);
+                    if (w > 0 && w !== ans) opts.add(w);
+                    else opts.add(Math.floor(Math.random() * 100) + 1);
+                }
+                setCurrentProblem({ t1, t2, ans });
+                setOptions(Array.from(opts).sort(() => Math.random() - 0.5));
+            };
+
+            const startGame = (tables, time) => {
+                const finalT = tables || (difficulty === 'custom' ? selectedTables : DIFFICULTIES[difficulty].tables);
+                const finalTime = time || (difficulty === 'custom' ? 60 : DIFFICULTIES[difficulty].time);
+                setScore(0); setStreak(0); setTimeLeft(finalTime); setIsGameOver(false); setScreen('game');
+                generateProblem(finalT);
+            };
+
+            useEffect(() => {
+                if (screen === 'game' && timeLeft > 0 && !isGameOver) {
+                    const timer = setTimeout(() => setTimeLeft(p => p - 1), 1000);
+                    return () => clearTimeout(timer);
+                } else if (timeLeft === 0 && screen === 'game' && !isGameOver) {
+                    finish();
+                }
+            }, [timeLeft, screen, isGameOver]);
+
+            const handleAnswer = async (val) => {
+                if (!currentProblem) return;
+                if (val === currentProblem.ans) {
+                    const ns = score + (10 * (streak + 1));
+                    const nst = streak + 1;
+                    setScore(ns); setStreak(nst); setFeedback({ type: 'correct', val: 'מדהים!' });
+                    if (!isOffline && roomId) {
+                        fb.api.updateDoc(fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'rooms', roomId), {
+                            [`players.${user.uid}.score`]: ns, [`players.${user.uid}.streak`]: nst
+                        });
+                    }
+                } else {
+                    setStreak(0); setFeedback({ type: 'wrong', val: `טעות.. זה ${currentProblem.ans}` });
+                }
+                setTimeout(() => { setFeedback(null); generateProblem(); }, 600);
+            };
+
+            const finish = async () => {
+                setIsGameOver(true); setScreen('results');
+                if (!isOffline && user && fb) {
+                    const historyRef = fb.api.collection(fb.db, 'artifacts', fb.appId, 'public', 'data', 'history');
+                    await fb.api.addDoc(historyRef, { name: playerName, score, timestamp: Date.now() });
+                }
+            };
+
+            const createRoom = async () => {
+                if (isOffline) { alert("כדי לשחק עם חברות, עליך לחבר את האתר ל-Firebase (ראי הסבר בקוד)."); return; }
+                const rid = Math.random().toString(36).substring(2, 7).toUpperCase();
+                const settings = {
+                    id: rid, host: user.uid, status: 'waiting',
+                    tables: difficulty === 'custom' ? selectedTables : DIFFICULTIES[difficulty].tables,
+                    time: difficulty === 'custom' ? 60 : DIFFICULTIES[difficulty].time,
+                    players: { [user.uid]: { name: playerName, score: 0, streak: 0 } }
+                };
+                await fb.api.setDoc(fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'rooms', rid), settings);
+                setRoomId(rid); setScreen('lobby');
+            };
+
+            const joinRoom = async () => {
+                if (isOffline) return;
+                const rid = roomId.toUpperCase();
+                const snap = await fb.api.getDoc(fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'rooms', rid));
+                if (snap.exists()) {
+                    await fb.api.updateDoc(fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'rooms', rid), {
+                        [`players.${user.uid}`]: { name: playerName, score: 0, streak: 0 }
+                    });
+                    setRoomId(rid); setScreen('lobby');
+                } else { alert("החדר לא נמצא."); }
+            };
+
+            if (loading) return (
+                <div className="min-h-screen flex items-center justify-center bg-slate-950">
+                    <div className="w-12 h-12 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen flex flex-col items-center">
+                    <div className="grid-bg"></div>
+                    <header className="w-full p-6 flex justify-between items-center bg-black/40 backdrop-blur-md border-b border-white/5 sticky top-0 z-50">
+                        <div className="flex items-center gap-3"><h1 className="text-xl font-black italic tracking-tighter bg-gradient-to-r from-cyan-400 via-white to-fuchsia-500 bg-clip-text text-transparent uppercase">Neon Pulse</h1></div>
+                        {screen !== 'welcome' && <button onClick={() => setScreen('welcome')} className="p-2 glass rounded-lg px-4 font-bold text-xs uppercase transition hover:bg-white/10">Home</button>}
+                    </header>
+                    <main className="flex-1 w-full max-w-2xl p-6 flex flex-col items-center justify-center">
+                        {isOffline && screen === 'welcome' && (
+                            <div className="w-full mb-6 p-4 glass border-yellow-500/30 rounded-xl text-yellow-200 text-center text-xs font-bold shadow-xl">
+                                מצב אימון (Offline): תחרות חברות דורשת הגדרת שרת.
+                            </div>
+                        )}
+                        {screen === 'welcome' && (
+                            <div className="w-full space-y-10 text-center animate-in fade-in slide-in-from-bottom-4">
+                                <h2 className="text-6xl font-black leading-tight italic uppercase italic">מרוץ <span className="text-cyan-400 neon-text">הכפולות</span></h2>
+                                <div className="glass p-8 rounded-[2.5rem] space-y-8 shadow-2xl">
+                                    <input type="text" placeholder="מה השם שלך?" className="w-full bg-black/50 border-2 border-white/5 rounded-2xl px-6 py-4 text-xl focus:border-cyan-500 outline-none text-center font-bold" value={playerName} onChange={e => setPlayerName(e.target.value)} />
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <button onClick={() => { if(!playerName.trim()) return; setGameMode('solo'); setScreen('difficulty'); }} className="flex flex-col items-center gap-3 p-6 glass hover:bg-cyan-500/10 transition active:scale-95 group">
+                                            <span className="text-cyan-400 text-2xl font-black italic uppercase">Solo</span>
+                                            <span className="text-[10px] font-bold uppercase italic">משחק יחיד</span>
+                                        </button>
+                                        <button onClick={() => { if(!playerName.trim()) return; setScreen('multi-choice'); }} className={`flex flex-col items-center gap-3 p-6 glass transition active:scale-95 group ${isOffline ? 'opacity-30' : 'hover:bg-fuchsia-500/10'}`}>
+                                            <span className="text-fuchsia-400 text-2xl font-black italic uppercase">Battle</span>
+                                            <span className="text-[10px] font-bold uppercase italic">תחרות חברות</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        {screen === 'difficulty' && (
+                            <div className="w-full space-y-4 animate-in slide-in-from-bottom-6">
+                                <h2 className="text-2xl font-black text-center italic uppercase">Select Level</h2>
+                                {Object.entries(DIFFICULTIES).map(([k, d]) => (
+                                    <button key={k} onClick={() => { setDifficulty(k); if(k==='custom') setScreen('solo-config'); else startGame(); }} className={`w-full flex items-center justify-between p-6 glass rounded-2xl hover:bg-white/10 transition active:scale-95 border-l-4 ${d.color.replace('text', 'border')} border-l-8`}>
+                                        <div className="text-right"><div className="text-xl font-black">{d.label}</div><div className="text-[10px] text-gray-500 font-bold">{k==='custom'?'בחירה חופשית':'שלב מובנה'}</div></div>
+                                        <span className="font-black text-xs tabular-nums">{d.time}s</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {screen === 'game' && currentProblem && (
+                            <div className="w-full flex flex-col gap-8 animate-in zoom-in">
+                                <div className="flex justify-between items-center glass p-6 rounded-[2.5rem] shadow-xl">
+                                    <div className="text-center"><div className="text-[9px] text-cyan-400 font-black uppercase">Score</div><div className="text-4xl font-black tabular-nums">{score}</div></div>
+                                    <div className={`w-20 h-20 rounded-full border-[6px] flex items-center justify-center ${timeLeft < 10 ? 'border-red-500 text-red-500 animate-pulse' : 'border-white/10'}`}><span className="text-4xl font-black tabular-nums">{timeLeft}</span></div>
+                                    <div className="text-center"><div className="text-[9px] text-fuchsia-400 font-black uppercase">Streak</div><div className="text-4xl font-black tabular-nums">{streak}</div></div>
+                                </div>
+                                <div className="glass p-20 rounded-[4rem] flex flex-col items-center shadow-2xl relative overflow-hidden">
+                                    <div className="text-9xl font-black italic flex items-center gap-8 drop-shadow-lg">
+                                        <span>{currentProblem.t1}</span><span className="text-cyan-400 text-6xl select-none">×</span><span>{currentProblem.t2}</span>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-4 w-full">
+                                    {options.map((o, i) => (
+                                        <button key={i} onClick={() => handleAnswer(o)} className="glass py-10 rounded-[2rem] text-6xl font-black hover:bg-white/5 transition active:scale-90 shadow-xl tabular-nums">{o}</button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        {screen === 'results' && (
+                            <div className="text-center space-y-10 animate-in zoom-in">
+                                <div className="text-9xl mb-4 drop-shadow-2xl">🏆</div>
+                                <div className="glass p-12 rounded-[3.5rem] shadow-3xl">
+                                    <div className="text-[10px] font-black text-gray-500 uppercase">Mission Score</div>
+                                    <div className="text-9xl font-black italic tabular-nums drop-shadow-lg mb-8">{score}</div>
+                                    <div className="grid grid-cols-2 gap-6">
+                                        <div className="bg-white/5 p-8 rounded-3xl"><div className="text-fuchsia-400 text-3xl font-black">{streak}</div><div className="text-[9px] text-gray-500 font-bold uppercase italic">Streak</div></div>
+                                        <div className="bg-white/5 p-8 rounded-3xl"><div className="text-cyan-400 text-3xl font-black">{Math.floor(score/10)}</div><div className="text-[9px] text-gray-500 font-bold uppercase italic">Hits</div></div>
+                                    </div>
+                                </div>
+                                <div className="flex gap-4">
+                                    <button onClick={() => { setScreen('welcome'); setGameMode('solo'); }} className="flex-1 py-6 glass rounded-3xl font-black uppercase">Base</button>
+                                    <button onClick={() => startGame()} className="flex-1 py-6 bg-cyan-600 rounded-3xl font-black shadow-xl">Restart</button>
+                                </div>
+                            </div>
+                        )}
+                        {screen === 'multi-choice' && (
+                            <div className="w-full space-y-8 animate-in slide-in-from-bottom-6">
+                                <div className="glass p-10 rounded-[3rem] space-y-10">
+                                    <h3 className="text-2xl font-black italic uppercase tracking-tighter">Battle Arena</h3>
+                                    <div className="space-y-4">
+                                        <div className="flex gap-3">
+                                            <input type="text" placeholder="ROOM CODE" className="flex-1 bg-black/60 border border-white/5 rounded-2xl px-6 py-4 uppercase text-center font-black" value={roomId} onChange={e => setRoomId(e.target.value)} />
+                                            <button onClick={joinRoom} className="bg-fuchsia-600 px-8 py-4 rounded-2xl font-black">JOIN</button>
+                                        </div>
+                                    </div>
+                                    <div className="relative flex items-center justify-center"><div className="w-full border-t border-white/5 absolute"></div><span className="relative bg-[#020617] px-6 text-[10px] font-black text-gray-700 uppercase italic">Or</span></div>
+                                    <button onClick={createRoom} className="w-full bg-cyan-600 py-6 rounded-3xl font-black text-xl shadow-xl italic">Host Mission</button>
+                                </div>
+                                <button onClick={() => setScreen('welcome')} className="w-full text-gray-600 font-black hover:text-white transition uppercase text-[10px] tracking-widest">Abort</button>
+                            </div>
+                        )}
+                        {screen === 'lobby' && roomData && (
+                            <div className="w-full space-y-8 animate-in zoom-in">
+                                <div className="glass p-12 rounded-[3.5rem] text-center border-cyan-500/40 shadow-3xl">
+                                    <span className="text-gray-600 text-[10px] font-black uppercase">Protocol Code</span>
+                                    <h2 className="text-7xl font-black mt-4 tracking-widest neon-text italic tabular-nums italic">{roomId}</h2>
+                                </div>
+                                <div className="glass rounded-[3rem] overflow-hidden">
+                                    <div className="bg-white/5 p-5 font-black text-[10px] uppercase flex justify-between px-10 tracking-widest"><span>Pilots</span><span>{Object.keys(roomData.players||{}).length}</span></div>
+                                    <div className="p-6 space-y-3">
+                                        {Object.values(roomData.players||{}).map((p, i) => (
+                                            <div key={i} className="flex items-center gap-5 p-5 bg-white/5 rounded-2xl border border-white/5 transition-all">
+                                                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-600 to-fuchsia-600 flex items-center justify-center font-black text-lg shadow-lg">{p.name[0]}</div>
+                                                <span className="flex-1 font-black text-lg tracking-tight italic uppercase">{p.name} {p.name === playerName && '(את)'}</span>
+                                                <div className="bg-green-500/10 px-3 py-1 rounded-full border border-green-500/20"><span className="text-green-500 text-[9px] font-black uppercase animate-pulse">Ready</span></div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                                {roomData.host === user?.uid ? (
+                                    <button onClick={() => fb.api.updateDoc(fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'rooms', roomId), { status: 'playing' })} className="w-full py-7 bg-gradient-to-r from-fuchsia-600 to-purple-700 rounded-3xl font-black text-2xl shadow-2xl hover:scale-105 transition-all uppercase tracking-tighter italic">Launch Mission</button>
+                                ) : <div className="text-center p-12 glass rounded-[3.5rem] animate-pulse font-black text-fuchsia-400 uppercase italic">Waiting for Commander...</div>}
+                            </div>
+                        )}
+                        {screen === 'solo-config' && (
+                            <div className="w-full space-y-12 animate-in fade-in">
+                                <h2 className="text-3xl font-black text-center uppercase tracking-tighter italic underline decoration-cyan-500/30">Manual Override</h2>
+                                <div className="grid grid-cols-4 gap-4">
+                                    {TABLES_LIST.map(num => (
+                                        <button key={num} onClick={() => setSelectedTables(p => p.includes(num) ? p.filter(n => n !== num) : [...p, num])} className={`py-6 rounded-[2rem] font-black text-3xl transition-all border-2 active:scale-90 ${selectedTables.includes(num) ? 'bg-cyan-600 border-cyan-400 text-white shadow-lg' : 'bg-white/5 border-white/10 text-gray-700 hover:border-white/30'}`}>{num}</button>
+                                    ))}
+                                </div>
+                                <button onClick={() => startGame()} disabled={selectedTables.length === 0} className="w-full py-7 bg-gradient-to-r from-cyan-600 to-blue-700 rounded-3xl font-black text-2xl shadow-2xl disabled:opacity-20 uppercase tracking-widest">Engage</button>
+                            </div>
+                        )}
+                    </main>
+                    <footer className="mt-auto py-10 text-center text-gray-600 text-[9px] font-black border-t border-white/5 w-full shrink-0 tracking-[0.5em] uppercase bg-black/20 italic">כל הזכויות שמורות לחן אביצור © 2026</footer>
+                    {feedback && (
+                        <div className="fixed inset-0 flex items-center justify-center z-[200] pointer-events-none p-6"><div className={`text-7xl font-black italic px-20 py-10 rounded-[4rem] shadow-3xl border-4 uppercase animate-in zoom-in duration-150 text-center italic ${feedback.type==='correct'?'bg-green-600 border-green-300 text-white shadow-[0_0_60px_rgba(34,197,94,0.6)]':'bg-red-600 border-red-300 text-white shadow-[0_0_60px_rgba(239,68,68,0.6)]'}`}>{feedback.val}</div></div>
+                    )}
+                </div>
+            );
+        };
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
